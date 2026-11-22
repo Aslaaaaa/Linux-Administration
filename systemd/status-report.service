@@ -1,0 +1,7 @@
+[Unit]
+Description=Generate server status report
+
+[Service]
+Type=oneshot
+User=ubuntu
+ExecStart=/home/ubuntu/viikko3/status.sh
