@@ -4,4 +4,4 @@ Description=Generate server status report
 [Service]
 Type=oneshot
 User=ubuntu
-ExecStart=/home/ubuntu/viikko3/status.sh
+ExecStart=/home/ubuntu/viikko3/week3/status.sh
