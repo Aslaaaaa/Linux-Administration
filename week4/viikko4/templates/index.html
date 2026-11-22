@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Server B – Read-only replica</title>
+<style>
+body{max-width:900px;margin:40px auto;padding:0 20px;font-family:system-ui,sans-serif;line-height:1.6;background:#f1f5f9;color:#172033}
+h1,h2{color:#173b65}
+section{margin:24px 0;padding:24px;background:#fff;border-radius:12px}
+code,pre{background:#e2e8f0;padding:2px 5px;border-radius:4px;overflow-wrap:anywhere}
+pre{padding:12px;overflow-x:auto}
+table{border-collapse:collapse;width:100%}
+th,td{border:1px solid #cbd5e1;padding:10px;text-align:left}
+th{background:#dbeafe}
+</style>
+</head>
+<body>
+<h1>Server B: read-only replica</h1>
+
+<section>
+<h2>Replicated visitor counter</h2>
+<p><strong>This page is a read-only replica.</strong> The value comes from B's local database.</p>
+<p style="font-size:1.6em">Counter: <strong>{{ visits }}</strong></p>
+<ul>
+<li><a href="http://195.148.23.202/viikko2/">Server A: /viikko2/ (increments the counter)</a></li>
+<li><a href="./">Server B: /viikko4/ (read-only)</a></li>
+<li><a href="https://github.com/Aslaaaaa/Linux-Administration/tree/main/week4">GitHub repository</a></li>
+</ul>
+</section>
+
+<section>
+<h2>How server B was created</h2>
+<p>I took a snapshot of server A in cPouta and launched a new virtual machine from it, then attached its own floating IP. B therefore started as an exact copy of A (Nginx, MariaDB, the Week 2 application and the Week 3 report). I set the hostname to <code>serverb</code>, disabled the Week 2 application on B (<code>viikko2</code> service), and gave the replica a different MariaDB <code>server_id</code>. A new service, <code>viikko4</code>, serves this read-only page through Nginx.</p>
+</section>
+
+<section>
+<h2>Storage layout and backup locations</h2>
+<p>Both servers have one virtual disk (<code>/dev/vda</code>) with the root filesystem on <code>/</code> (ext4). On server A, <code>df -h /</code> shows a 77 GB root filesystem with 3.6 GB used (5%). B was created from A's snapshot, so it has the same layout.</p>
+<table>
+<tr><th>What</th><th>Server</th><th>Location</th></tr>
+<tr><td>Website files</td><td>A (original)</td><td><code>/var/www/html</code></td></tr>
+<tr><td>Hourly website backups</td><td>B</td><td><code>/srv/backups/web/html-YYYYMMDD-HHMMSS.tar.gz</code> (not served by Nginx)</td></tr>
+<tr><td>Backup log</td><td>B</td><td><code>/var/log/web-backup.log</code></td></tr>
+<tr><td>Database files</td><td>A and B</td><td><code>/var/lib/mysql</code></td></tr>
+</table>
+</section>
+
+<section>
+<h2>Users, ownership and permissions</h2>
+<table>
+<tr><th>Item</th><th>Setup</th></tr>
+<tr><td>Backup SSH key (B → A)</td><td>Key pair for root on B. On A the public key in <code>authorized_keys</code> has a <code>from="B's private IP"</code> restriction, so only B can use it. B pulls from A; A has no key to B.</td></tr>
+<tr><td>Backup folder</td><td><code>/srv/backups/web</code> is <code>root:root 700</code>, archives are <code>600</code>. It is outside <code>/var/www</code>, so it is never web-served.</td></tr>
+<tr><td>Cron job</td><td>Runs in root's crontab on B: <code>0 * * * * /usr/local/bin/web-backup.sh</code></td></tr>
+<tr><td>Replication user</td><td><code>replicator</code>@B's private IP on A, only the <code>REPLICATION SLAVE</code> privilege. The password is not in GitHub.</td></tr>
+<tr><td>Application database user</td><td><code>ubuntu</code> via unix socket. On A it can read and update the counter. On B it only has <code>SELECT</code> on <code>viikko2.counter</code>.</td></tr>
+<tr><td>Database restrictions</td><td>A listens on its private IP, and the security group allows port 3306 only from B's private IP. B's MariaDB has <code>read_only = ON</code>.</td></tr>
+</table>
+</section>
+
+<section>
+<h2>Hourly backups and continuous replication</h2>
+<p><strong>Backups:</strong> every hour cron runs a script on B. It connects to A over SSH, streams <code>tar -czf</code> of <code>/var/www/html</code> to a timestamped file on B, checks the archive with <code>tar -t</code>, and logs <code>OK</code> or <code>FAILED</code>. Archives older than 7 days are deleted.</p>
+<p><strong>Replication:</strong> A writes every change to its binary log. B's replica threads read it and apply it to B's local database within seconds, with no cron job.</p>
+<p><strong>Replication is not a backup:</strong> it copies mistakes as quickly as good changes. If a table is dropped or wrongly updated on A, the same change appears on B within seconds. The timestamped archives keep older versions, so they can be restored.</p>
+</section>
+
+<section>
+<h2>Test results</h2>
+<table>
+<tr><th>Test</th><th>Result</th></tr>
+<tr><td>Both pages publicly accessible</td><td>Yes, both pages opened from my own computer on 2026-11-22.</td></tr>
+<tr><td>Loading A updates B</td><td>Counter 139 on B became 140 after loading A's page.</td></tr>
+<tr><td>Loading B does not increment</td><td>With replication paused, five loads of B all showed 139.</td></tr>
+<tr><td>Replication status</td><td><code>Slave_IO_Running: Yes</code>, <code>Slave_SQL_Running: Yes</code>, <code>Seconds_Behind_Master: 0</code>, no errors.</td></tr>
+<tr><td>Automatic backups</td><td>Log shows OK runs at 18:44:01 and 18:46:01 started by cron (test schedule every 2 minutes), later changed to hourly.</td></tr>
+<tr><td>Restore test</td><td>I extracted <code>restore-test.txt</code> from a backup into <code>/root/restore</code>. The SHA-256 hash <code>b3905b2e474c2768265ae0c4879da50b27cf18c67989ce147cc6f7e66a2758b8</code> matched the original on A.</td></tr>
+<tr><td>Reboot test on B</td><td>After reboot (<code>up 1 minute</code>) Nginx, MariaDB, viikko4 and cron were active, replication was Yes/Yes with 0 delay, and the page showed the counter (142 before, 143 after). FILL: log line showing the first hourly backup after the reboot.</td></tr>
+</table>
+</section>
+
+<section>
+<h2>A problem I solved</h2>
+<p>The first backup run failed (<code>FAILED</code> in the log) because <code>/var/www/html/index.html.save</code> on A was owned by root and not readable by the backup user. The script detected the <code>tar</code> error and deleted the broken archive. I removed the leftover file, and the next run succeeded.</p>
+</section>
+</body>
+</html>
