@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Server B – Read-only replica</title>
+<style>
+body{max-width:800px;margin:40px auto;padding:0 20px;font-family:sans-serif;line-height:1.6;background:#f0f4f8;color:#203040}
+h1,h2{color:#005a8d}
+table{border-collapse:collapse;width:100%}
+th,td{border:1px solid #cbd5e1;padding:8px;text-align:left}
+th{background:#dbeafe}
+</style>
+</head>
+<body>
+<h1>Server B: read-only replica</h1>
+<p>This page is a read-only replica. The number comes from B's own database. Loading this page does not change it.</p>
+<p>Counter: <strong>{{ visits }}</strong></p>
+<ul>
+<li><a href="http://195.148.23.202/viikko2/">Server A: /viikko2/</a></li>
+<li><a href="./">Server B: /viikko4/</a></li>
+<li><a href="https://github.com/Aslaaaaa/Linux-Administration/tree/main/week4">GitHub repository</a></li>
+</ul>
+
+<h2>How B was created</h2>
+<p>I took a snapshot of server A in cPouta and made a new VM from it. B got its own floating IP. I changed the hostname to serverb and turned off the Week 2 app on B so it can't change the counter. B has a new service, viikko4, for this page.</p>
+
+<h2>Storage and backup locations</h2>
+<p>Both servers have one disk. Root (/) is ext4, 77 GB, about 5% used.</p>
+<ul>
+<li>A: website files in /var/www/html</li>
+<li>B: backups in /srv/backups/web (outside the web folder)</li>
+<li>B: backup log in /var/log/web-backup.log</li>
+<li>A and B: database files in /var/lib/mysql</li>
+</ul>
+
+<h2>Users and permissions</h2>
+<ul>
+<li>B logs in to A with an SSH key. On A the key only works from B's private IP.</li>
+<li>/srv/backups/web is owned by root with 700. The backup files are 600.</li>
+<li>The backup cron job runs as root on B.</li>
+<li>The replication user is replicator. It only has the REPLICATION SLAVE privilege and can only connect from B's IP.</li>
+<li>The app database user (ubuntu) can read and update the counter on A. On B it only has SELECT.</li>
+<li>Port 3306 is open on A only for B's private IP. B's database has read_only on.</li>
+</ul>
+
+<h2>Hourly backups and replication</h2>
+<p>Backups: once an hour cron runs a script on B. It pulls /var/www/html from A with tar over SSH and saves a file with a timestamp in the name. The script checks the file and writes OK or FAILED to the log. Backups older than 7 days are deleted.</p>
+<p>Replication: A writes every change to its binary log. B reads the log and makes the same changes in its own database, usually within a few seconds.</p>
+<p>Replication is not a backup. If something is deleted or changed by mistake on A, the same change goes to B. The timestamped backups keep older versions.</p>
+
+<h2>Test results</h2>
+<table>
+<tr><th>Test</th><th>Result</th></tr>
+<tr><td>Both pages public</td><td>FILL: yes / date</td></tr>
+<tr><td>Loading A updates B</td><td>Counter on B was 139, after loading A it was 140.</td></tr>
+<tr><td>Loading B does not change the counter</td><td>I paused replication and loaded B five times. It showed 139 every time.</td></tr>
+<tr><td>Replication status</td><td>Slave_IO_Running: Yes, Slave_SQL_Running: Yes, Seconds_Behind_Master: 0, no errors.</td></tr>
+<tr><td>Two automatic backups</td><td>Cron runs at 18:44:01 and 18:46:01 were OK (test schedule every 2 minutes, changed to hourly after). Files: html-20261122-184401.tar.gz and html-20261122-184601.tar.gz.</td></tr>
+<tr><td>Restore test</td><td>I restored restore-test.txt from a backup to /root/restore. The SHA-256 hash matched the original on A: b3905b2e474c2768265ae0c4879da50b27cf18c67989ce147cc6f7e66a2758b8</td></tr>
+<tr><td>Reboot test</td><td>After the reboot (up 1 minute) Nginx, MariaDB, viikko4 and cron were active. Replication was Yes/Yes with 0 delay. Counter was 142 before and 143 after. FILL: first hourly backup after the reboot.</td></tr>
+</table>
+
+<h2>A problem I solved</h2>
+<p>My first backup failed. The log said FAILED because /var/www/html/index.html.save on A belonged to root and the backup user could not read it. I deleted the old file and the next backup worked.</p>
+</body>
+</html>

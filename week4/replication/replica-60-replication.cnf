@@ -1,0 +1,4 @@
+[mariadb]
+server_id = 2
+relay_log = replica-relay-bin
+read_only = ON
