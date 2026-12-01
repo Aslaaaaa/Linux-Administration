@@ -158,4 +158,5 @@ def test_history_endpoint(client):
 
 
 def test_ci_failure_demo():
-    assert False, 'Intentional CI failure demonstration'
+    raise AssertionError('Intentional CI failure demonstration')
+
